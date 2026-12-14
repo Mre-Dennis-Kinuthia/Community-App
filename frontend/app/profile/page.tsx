@@ -102,7 +102,20 @@ type ProfilePayload = {
     image: string | null
     createdAt: string
   }
+
   membership?: MembershipBenefits | null
+}
+
+type ProfileCorrectionRequest = {
+  id: string
+  requestedAt: string
+  case: {
+    id: string
+    fieldId: string
+    issueCategory: string
+    reason: string
+    currentValue: string | null
+  }
 }
 
 function emptyForm() {
@@ -144,6 +157,9 @@ export default function ProfilePage() {
   const [needsOnboarding, setNeedsOnboarding] = useState(false)
   const [canDeleteWithPassword, setCanDeleteWithPassword] = useState(true)
   const [dangerZoneOpen, setDangerZoneOpen] = useState(false)
+  const [correctionRequests, setCorrectionRequests] = useState<ProfileCorrectionRequest[]>([])
+  const [correctionValues, setCorrectionValues] = useState<Record<string, string>>({})
+  const [submittingCorrection, setSubmittingCorrection] = useState<string | null>(null)
 
   const [form, setForm] = useState(emptyForm())
   const [profileSlug, setProfileSlug] = useState<string | null>(null)
@@ -218,6 +234,44 @@ export default function ProfilePage() {
   useEffect(() => {
     loadProfile()
   }, [loadProfile])
+
+  useEffect(() => {
+    async function loadCorrections() {
+      try {
+        const response = await fetch("/api/profile/corrections", { credentials: "include" })
+        if (!response.ok) return
+        const data = await response.json()
+        setCorrectionRequests(data.requests || [])
+      } catch {
+        // Correction requests are supplemental and should not block profile loading.
+      }
+    }
+    if (user?.id) void loadCorrections()
+  }, [user?.id])
+
+  const submitCorrection = async (
+    requestId: string,
+    responseType: "submitted" | "confirmed" | "removed" | "contact_admin",
+    value?: string
+  ) => {
+    try {
+      setSubmittingCorrection(requestId)
+      const response = await fetch(`/api/profile/corrections/${requestId}`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ responseType, value }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || "Could not submit your response")
+      toast.success("Response submitted", data.message)
+      setCorrectionRequests((current) => current.filter((item) => item.id !== requestId))
+    } catch (error) {
+      toast.error("Could not submit response", error instanceof Error ? error.message : "Please try again.")
+    } finally {
+      setSubmittingCorrection(null)
+    }
+  }
 
   const displayName = form.name.trim() || user?.name || "Member"
   const avatarSrc = getImageDisplayUrl(form.image || user?.image || undefined)
@@ -512,6 +566,88 @@ export default function ProfilePage() {
             )}
           </div>
         </div>
+
+        {correctionRequests.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-amber-600" />
+                Profile updates requested
+              </CardTitle>
+              <CardDescription>
+                Please review these requests and keep your community profile accurate.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {correctionRequests.map((request) => (
+                <div key={request.id} className="rounded-lg border p-4">
+                  <p className="font-medium">{request.case.fieldId === "linkedin" ? "LinkedIn profile" : request.case.fieldId}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{request.case.reason}</p>
+                  {request.case.currentValue && (
+                    <p className="mt-2 break-all text-sm">
+                      Current value: <span className="font-mono">{request.case.currentValue}</span>
+                    </p>
+                  )}
+                  {request.case.fieldId === "linkedin" && (
+                    <div className="mt-3 space-y-2">
+                      <Label htmlFor={`correction-${request.id}`}>Correct personal profile link</Label>
+                      <Input
+                        id={`correction-${request.id}`}
+                        placeholder="https://www.linkedin.com/in/your-name"
+                        value={correctionValues[request.id] || ""}
+                        onChange={(event) =>
+                          setCorrectionValues((current) => ({
+                            ...current,
+                            [request.id]: event.target.value,
+                          }))
+                        }
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          disabled={submittingCorrection === request.id}
+                          onClick={() =>
+                            submitCorrection(
+                              request.id,
+                              "submitted",
+                              correctionValues[request.id]
+                            )
+                          }
+                        >
+                          Submit correction
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={submittingCorrection === request.id}
+                          onClick={() => submitCorrection(request.id, "confirmed")}
+                        >
+                          Existing information is correct
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={submittingCorrection === request.id}
+                          onClick={() => submitCorrection(request.id, "removed")}
+                        >
+                          Remove LinkedIn link
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={submittingCorrection === request.id}
+                          onClick={() => submitCorrection(request.id, "contact_admin")}
+                        >
+                          Contact administrator
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
 
         <MobileStatsStrip
           items={[

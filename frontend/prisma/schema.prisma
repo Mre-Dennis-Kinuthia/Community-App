@@ -93,6 +93,7 @@ model User {
   investmentInterests ProjectInvestmentInterest[]
   expertProfile ExpertInResidence?
   accessCredentials AccessCredential[]
+  moderationCases ModerationCase[]
 
   @@map("users")
 }
@@ -249,8 +250,99 @@ model AdminUser {
   // Relations
   newsPosts NewsPost[]
   newsletterCampaigns NewsletterCampaign[]
+  assignedModerationCases ModerationCase[] @relation("ModerationAssignee")
+  moderationActions ModerationAction[]
 
   @@map("admin_users")
+}
+
+// ============================================
+// COMMUNITY DATA MODERATION
+// ============================================
+
+model ModerationCase {
+  id                    String   @id @default(cuid())
+  memberId              String
+  member                User     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  fieldId               String
+  issueCategory         String
+  detectionSource       String
+  status                String   @default("flagged")
+  priority              String   @default("medium")
+  assignedModeratorId   String?
+  assignedModerator     AdminUser? @relation("ModerationAssignee", fields: [assignedModeratorId], references: [id], onDelete: SetNull)
+  originalValue         String?  @db.Text
+  currentValue          String?  @db.Text
+  reason                String   @db.Text
+  resolutionReason      String?  @db.Text
+  openCaseKey           String?  @unique
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  resolvedAt            DateTime?
+  lastContactAt         DateTime?
+  followUpAt            DateTime?
+  correctionRequests    CorrectionRequest[]
+  actions               ModerationAction[]
+
+  @@index([memberId])
+  @@index([status])
+  @@index([assignedModeratorId])
+  @@index([createdAt])
+  @@map("moderation_cases")
+}
+
+model CorrectionRequest {
+  id              String   @id @default(cuid())
+  caseId          String
+  case            ModerationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  memberId        String
+  status          String   @default("sent")
+  message         String   @db.Text
+  currentValue    String?  @db.Text
+  submittedValue  String?  @db.Text
+  responseType    String?
+  followUpAt      DateTime?
+  requestedAt     DateTime @default(now())
+  respondedAt     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  notificationEvents ModerationNotificationEvent[]
+
+  @@index([caseId])
+  @@index([memberId])
+  @@index([status])
+  @@map("correction_requests")
+}
+
+model ModerationAction {
+  id        String   @id @default(cuid())
+  caseId    String
+  case      ModerationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  actorId   String?
+  actor     AdminUser? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action    String
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([caseId])
+  @@index([createdAt])
+  @@map("moderation_actions")
+}
+
+model ModerationNotificationEvent {
+  id        String   @id @default(cuid())
+  requestId String
+  request   CorrectionRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  channel   String
+  status    String
+  attempts  Int      @default(1)
+  lastError String?  @db.Text
+  sentAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([requestId])
+  @@index([status])
+  @@map("moderation_notification_events")
 }
 
 // ============================================
@@ -1809,4 +1901,215 @@ model EmailTemplate {
   @@index([slot])
   @@index([slot, isActive])
   @@map("email_templates")
+}
+
+// ============================================
+// EVENT QUOTATIONS
+// ============================================
+
+model QuotationVenue {
+  id String @id
+  name String
+  venueType String
+  maxCapacity Int
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  venueRates QuotationVenueRate[]
+  cateringPolicies QuotationVenueCateringPolicy[]
+  quotations EventQuotation[]
+  @@map("quotation_venues")
+}
+
+model QuotationVenueRate {
+  id String @id @default(cuid())
+  pricingVersion String @default("IHN-2026-01")
+  venueId String
+  venue QuotationVenue @relation(fields: [venueId], references: [id])
+  capacity Int
+  sessionType String
+  customerTier String
+  amount Decimal @db.Decimal(12, 2)
+  effectiveAt DateTime @default(now())
+  archivedAt DateTime?
+  @@unique([pricingVersion, venueId, capacity, sessionType, customerTier])
+  @@map("quotation_venue_rates")
+  @@index([venueId, sessionType, customerTier])
+}
+
+model QuotationCateringProvider {
+  id String @id
+  name String
+  active Boolean @default(true)
+  confirmed Boolean @default(false)
+  lastConfirmedAt DateTime?
+  internalNotes String? @db.Text
+  menus QuotationCateringMenu[]
+  policies QuotationVenueCateringPolicy[]
+  @@map("quotation_catering_providers")
+}
+
+model QuotationCateringMenu {
+  id String @id
+  providerId String
+  provider QuotationCateringProvider @relation(fields: [providerId], references: [id])
+  name String
+  unitPrice Decimal @db.Decimal(12, 2)
+  confirmed Boolean @default(false)
+  lastConfirmedAt DateTime?
+  @@map("quotation_catering_menus")
+  @@index([providerId])
+}
+
+model QuotationVenueCateringPolicy {
+  id String @id @default(cuid())
+  venueId String
+  venue QuotationVenue @relation(fields: [venueId], references: [id])
+  providerId String
+  provider QuotationCateringProvider @relation(fields: [providerId], references: [id])
+  isDefault Boolean @default(false)
+  isLocked Boolean @default(false)
+  @@unique([venueId, providerId])
+  @@map("quotation_venue_catering_policies")
+}
+
+model QuotationExtra {
+  id String @id
+  name String
+  unit String
+  unitPrice Decimal @db.Decimal(12, 2)
+  taxClass String @default("standard")
+  active Boolean @default(true)
+  @@map("quotation_extras")
+}
+
+model EventQuotation {
+  id String @id @default(cuid())
+  reference String @unique
+  revisionNumber Int @default(0)
+  originalId String?
+  original EventQuotation? @relation("QuotationRevisions", fields: [originalId], references: [id])
+  revisions EventQuotation[] @relation("QuotationRevisions")
+  clientName String
+  organisationName String?
+  clientEmail String?
+  clientPhone String?
+  billingAddress String?
+  kraPin String?
+  customerTier String
+  memberUserId String?
+  accountManagerId String?
+  eventName String
+  eventType String
+  eventDescription String? @db.Text
+  eventDate DateTime
+  alternativeDate DateTime?
+  startTime String
+  endTime String
+  expectedAttendees Int
+  seatingArrangement String?
+  specialRequirements String? @db.Text
+  clientBudget Decimal? @db.Decimal(12, 2)
+  venueId String
+  venue QuotationVenue @relation(fields: [venueId], references: [id])
+  sessionType String
+  bookedCapacity Int
+  pricingVersion String
+  cateringEnabled Boolean @default(false)
+  cateringProviderId String?
+  cateringMenuId String?
+  cateredGuests Int @default(0)
+  discountAmount Decimal @default(0) @db.Decimal(12, 2)
+  discountReason String?
+  discountStatus String @default("none")
+  approvedBy String?
+  approvalDate DateTime?
+  subtotal Decimal @db.Decimal(12, 2)
+  vatAmount Decimal @db.Decimal(12, 2)
+  cateringLevy Decimal @db.Decimal(12, 2)
+  grandTotal Decimal @db.Decimal(12, 2)
+  requiredUpfront Decimal @db.Decimal(12, 2)
+  currency String @default("KES")
+  snapshot Json
+  status String @default("draft")
+  financeStatus String @default("not_initiated")
+  paymentStatus String @default("unpaid")
+  validUntil DateTime?
+  issuedAt DateTime?
+  acceptedAt DateTime?
+  archivedAt DateTime?
+  internalNotes String? @db.Text
+  createdBy String
+  updatedBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lineItems QuotationLineItem[]
+  documents QuotationDocument[]
+  handovers QuotationFinanceHandover[]
+  activities QuotationActivity[]
+  @@map("event_quotations")
+  @@index([status])
+  @@index([eventDate])
+  @@index([venueId])
+  @@index([createdBy])
+}
+
+model QuotationLineItem {
+  id String @id @default(cuid())
+  quotationId String
+  quotation EventQuotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  category String
+  description String
+  sourceId String?
+  quantity Int
+  unit String
+  originalUnitRate Decimal @db.Decimal(12, 2)
+  appliedUnitRate Decimal @db.Decimal(12, 2)
+  discountAmount Decimal @default(0) @db.Decimal(12, 2)
+  netAmount Decimal @db.Decimal(12, 2)
+  taxClass String @default("standard")
+  customItem Boolean @default(false)
+  rateConfirmed Boolean @default(false)
+  @@map("quotation_line_items")
+  @@index([quotationId])
+}
+
+model QuotationDocument {
+  id String @id @default(cuid())
+  quotationId String
+  quotation EventQuotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  kind String
+  fileName String
+  storagePath String
+  issuedAt DateTime?
+  createdAt DateTime @default(now())
+  @@map("quotation_documents")
+  @@index([quotationId])
+}
+
+model QuotationActivity {
+  id String @id @default(cuid())
+  quotationId String
+  quotation EventQuotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  actorId String
+  action String
+  details Json?
+  createdAt DateTime @default(now())
+  @@map("quotation_activities")
+  @@index([quotationId])
+  @@index([createdAt])
+}
+
+model QuotationFinanceHandover {
+  id String @id @default(cuid())
+  quotationId String @unique
+  quotation EventQuotation @relation(fields: [quotationId], references: [id])
+  status String @default("awaiting_finance")
+  snapshot Json
+  invoiceRef String?
+  createdBy String
+  reconciledAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@map("quotation_finance_handovers")
 }
