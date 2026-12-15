@@ -12,8 +12,8 @@ config({ path: resolve(root, ".env") })
 
 const connectionString = process.env.DIRECT_URL ?? process.env.DATABASE_URL
 if (!connectionString) {
-  console.error("Set DATABASE_URL or DIRECT_URL in .env.local")
-  process.exit(1)
+  console.log("[apply-community-moderation] Skipping: database URL is not configured")
+  process.exit(0)
 }
 
 const sql = neon(connectionString)
@@ -46,7 +46,7 @@ async function main() {
       "id" TEXT PRIMARY KEY,
       "case_id" TEXT NOT NULL REFERENCES "moderation_cases"("id") ON DELETE CASCADE,
       "member_id" TEXT NOT NULL,
-      "status" TEXT NOT NOT NULL DEFAULT 'sent',
+      "status" TEXT NOT NULL DEFAULT 'sent',
       "message" TEXT NOT NULL,
       "current_value" TEXT,
       "submitted_value" TEXT,
@@ -71,7 +71,7 @@ async function main() {
   await sql`
     CREATE TABLE IF NOT EXISTS "moderation_notification_events" (
       "id" TEXT PRIMARY KEY,
-      "request_id" TEXT NOT NOT NULL REFERENCES "correction_requests"("id") ON DELETE CASCADE,
+      "request_id" TEXT NOT NULL REFERENCES "correction_requests"("id") ON DELETE CASCADE,
       "channel" TEXT NOT NULL,
       "status" TEXT NOT NULL,
       "attempts" INTEGER NOT NULL DEFAULT 1,
